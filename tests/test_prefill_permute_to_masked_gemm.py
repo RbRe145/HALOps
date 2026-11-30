@@ -25,7 +25,6 @@ HIDDEN = 7168
 NUM_LOCAL_EXPERTS = 20
 TOPK = 4
 
-# (num_tokens, max_token_num)
 CASES = [(64, 128), (128, 256)]
 CASE_IDS = [f"{t}-{m}" for t, m in CASES]
 
@@ -79,11 +78,8 @@ def test_prefill_permute_determinism(num_tokens, max_token_num):
         x, scale, topk_ids, NUM_LOCAL_EXPERTS, max_token_num
     )
 
-    # 1. Per-expert token counts must be identical across the two runs.
     assert torch.equal(cnt1, cnt2), "token_nums_per_expert not deterministic"
 
-    # 2. Each run must be internally consistent: permute_x gathered through its
-    #    own indice_map reconstructs the source x.
     g1, e1 = _gather_via_indice_map(px1, im1, x)
     assert np.array_equal(g1, e1), "run 1: permute_x does not reproduce source x"
     g2, e2 = _gather_via_indice_map(px2, im2, x)
