@@ -28,7 +28,6 @@ from tests.utils.swiglu_utils import (
 )
 
 
-# (group_num, group_size, H)
 SHAPE_CASES = [
     (4, 128, 2048),
     (20, 128, 14336),
