@@ -23,7 +23,6 @@
 
 namespace halops {
 
-/// Vector of Size elements of T aligned to its full width, for 128-bit access.
 template <typename T, int Size>
 struct alignas(sizeof(T) * Size) AlignedVector {
     T val[Size];
