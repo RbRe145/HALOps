@@ -24,7 +24,6 @@ from tests.utils.gemm_utils import (
     ue8m0_to_float32,
 )
 
-# TMA and bulk copies need 16-byte aligned scale rows.
 TMA_ALIGN_BYTES = 16
 
 
@@ -101,9 +100,6 @@ def test_gemm(m, n, k):
     check(run(input_q, weight_q, sfa, sfb), reference(input_q, sfa, weight_q, sfb))
 
 
-# Mirrors kLlTiles. tile_shape(block_n, warps_k) is a shape SelectLlTile
-# serves with exactly that tile on TILE_SM_COUNT SMs; recheck it when the
-# tile table, cost model or shared memory plan changes.
 TILES = [
     (block_n, warps_k)
     for block_n in (8, 16, 32)
@@ -138,7 +134,6 @@ def test_strided_scales_match_contiguous():
 
 
 def test_sm_count_matches_full_device():
-    # warps_k stays 4 at every grid size, so results are bitwise equal.
     input_q, sfa, weight_q, sfb = make_operands(8, 4096, 1024)
     full = run(input_q, weight_q, sfa, sfb)
     assert torch.equal(full, run(input_q, weight_q, sfa, sfb, sm_count=1))
@@ -168,11 +163,6 @@ def test_dual_output(m, n, n2, k, use_pdl):
     )
     check(output, reference(input_q, sfa, weight_q, sfb))
     check(output2, reference(input_q, sfa, weight2_q, sfb2))
-
-
-# =====================================================================
-# Concat-K: output = input @ weight^T + input2 @ weight2^T
-# =====================================================================
 
 
 @pytest.mark.parametrize("use_pdl", [True, False])

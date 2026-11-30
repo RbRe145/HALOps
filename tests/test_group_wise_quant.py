@@ -32,11 +32,6 @@ from tests.utils.fp4_utils import (
 from tests.utils.gemm_utils import ue8m0_to_float32
 
 
-# ============================================================================
-# FP8 reference implementation
-# ============================================================================
-
-
 def float32_to_ue8m0(x):
     """Encode a float32 tensor into UE8M0 under the current CUDA fast-math logic."""
     x_f32 = torch.clip(x.to(torch.float32).abs(), min=1e-38)
@@ -79,11 +74,6 @@ def ref_per_token_cast_to_fp8(x, group_size=32):
     return x_fp8, scale_ue8m0
 
 
-# ============================================================================
-# FP4 reference implementation
-# ============================================================================
-
-
 def ue4m3_to_float32(scale_ue4m3):
     """Decode a UE4M3 (uint8) bit pattern into a float32 scale value."""
     if isinstance(scale_ue4m3, torch.Tensor):
@@ -112,54 +102,42 @@ def ref_per_token_cast_to_nvfp4(x, group_size=16):
     num_groups = k // group_size
     x_blocked = x_f32.reshape(m, num_groups, group_size)
 
-    # per-group amax
-    amax = np.abs(x_blocked).max(axis=-1)  # (m, num_groups)
+    amax = np.abs(x_blocked).max(axis=-1)
     amax = np.clip(amax, 1e-12, None)
 
-    scale = amax / FP4_E2M1_MAX  # (m, num_groups)
+    scale = amax / FP4_E2M1_MAX
 
     # UE4M3 encoding: use torch float8_e4m3fn cast (RNE), consistent with CUDA __nv_fp8_e4m3
-    scale_ue4m3 = float32_to_ue4m3_rne(scale)  # (m, num_groups), uint8
-    # When scale is too small, UE4M3 may round to 0; use minimum positive value (consistent with CUDA kernel)
+    scale_ue4m3 = float32_to_ue4m3_rne(scale)
     zero_mask = (scale_ue4m3 == 0) & (amax > 0.0)
     scale_ue4m3[zero_mask] = 0x01
 
-    # Decode scale (consistent with CUDA kernel's ue4m3_to_float32)
-    scale_decoded = ue4m3_to_float32(scale_ue4m3)  # (m, num_groups), float32
+    scale_decoded = ue4m3_to_float32(scale_ue4m3)
 
-    # Use multiplication (consistent with CUDA kernel: vals[i] * inv_scale)
     inv_scale = np.float32(1.0) / scale_decoded.astype(np.float32)
     x_scaled = x_blocked * inv_scale[..., np.newaxis]
     x_scaled = np.clip(x_scaled, -FP4_E2M1_MAX, FP4_E2M1_MAX)
 
-    # Compute FP4 codes directly from x_scaled (consistent with CUDA quantize_to_fp4_code)
     flat = x_scaled.reshape(m, k)
     sign_bits = (flat < 0).astype(np.uint8) << 3
     mag_idx = fp4_abs_to_idx_round_half_up(np.abs(flat))
-    fp4_codes = sign_bits | mag_idx  # (m, k), 4-bit codes
+    fp4_codes = sign_bits | mag_idx
 
-    # Dequantized values (for reference computation)
     fp4_float = (np.where(flat < 0, -1.0, 1.0) * FP4_E2M1_VALUES[mag_idx]).astype(
         np.float32
     )
-    scale_expanded = np.repeat(scale_decoded, group_size, axis=-1)  # (m, k)
+    scale_expanded = np.repeat(scale_decoded, group_size, axis=-1)
     fp4_dequant = fp4_float * scale_expanded
 
-    # Pack to uint8: even index = low nibble, odd index = high nibble
     lo = fp4_codes[:, 0::2]
     hi = fp4_codes[:, 1::2]
-    packed = (hi << 4) | lo  # (m, k // 2)
+    packed = (hi << 4) | lo
 
     return (
         torch.tensor(packed, dtype=torch.uint8),
         torch.tensor(scale_ue4m3, dtype=torch.uint8),
         torch.tensor(fp4_dequant, dtype=torch.float32),
     )
-
-
-# ============================================================================
-# MXFP4 reference implementation (FP4 E2M1 with UE8M0 scale)
-# ============================================================================
 
 
 def ref_per_token_cast_to_mxfp4(x, group_size=32):
@@ -181,12 +159,10 @@ def ref_per_token_cast_to_mxfp4(x, group_size=32):
     amax = np.clip(amax, 1e-12, None)
 
     scale = amax / FP4_E2M1_MAX
-    # The kernel's UE8M0 encoder (fast-math log2f), reused for exactness.
     scale_ue8m0 = float32_to_ue8m0(torch.tensor(scale, device="cpu"))
     scale_ue8m0 = scale_ue8m0.cpu().numpy()
     scale_decoded = np.exp2(scale_ue8m0.astype(np.float32) - 127.0)
 
-    # Use multiplication (consistent with CUDA kernel: vals[i] * inv_scale).
     inv_scale = np.float32(1.0) / scale_decoded
     x_scaled = x_blocked * inv_scale[..., np.newaxis]
     x_scaled = np.clip(x_scaled, -FP4_E2M1_MAX, FP4_E2M1_MAX)
@@ -194,7 +170,7 @@ def ref_per_token_cast_to_mxfp4(x, group_size=32):
     flat = x_scaled.reshape(m, k)
     sign_bits = (flat < 0).astype(np.uint8) << 3
     mag_idx = fp4_abs_to_idx_round_half_up(np.abs(flat))
-    fp4_codes = sign_bits | mag_idx  # (m, k), 4-bit codes
+    fp4_codes = sign_bits | mag_idx
 
     fp4_float = (np.where(flat < 0, -1.0, 1.0) * FP4_E2M1_VALUES[mag_idx]).astype(
         np.float32
@@ -204,18 +180,13 @@ def ref_per_token_cast_to_mxfp4(x, group_size=32):
 
     lo = fp4_codes[:, 0::2]
     hi = fp4_codes[:, 1::2]
-    packed = (hi << 4) | lo  # (m, k // 2)
+    packed = (hi << 4) | lo
 
     return (
         torch.tensor(packed, dtype=torch.uint8),
         torch.tensor(scale_ue8m0, dtype=torch.uint8),
         torch.tensor(fp4_dequant, dtype=torch.float32),
     )
-
-
-# ============================================================================
-# CUTLASS SfAtom interleaved reorder (shared by W8A8-MXFP8 and W4A4)
-# ============================================================================
 
 
 def ref_reorder_sf_to_cutlass(sf_logical, mn_dim, kb_dim):
@@ -255,16 +226,9 @@ def ref_reorder_sf_to_cutlass(sf_logical, mn_dim, kb_dim):
     return torch.tensor(result.reshape(orig_shape), dtype=torch.uint8)
 
 
-# ============================================================================
-# Tests
-# ============================================================================
-
-# Bit-exact FP8 data comparison (as float32).
 FP8_EXACT_TOL = dict(rtol=0, atol=0)
-# FP4 dequantized-value comparison (UE4M3 rounding differences).
 NVFP4_DEQUANT_TOL = dict(rtol=0.01, atol=0.01)
 
-# (m, k) - various sizes
 SWIZZLE_CASES = [
     (128, 1024),
     (256, 2048),
@@ -273,12 +237,10 @@ SWIZZLE_CASES = [
     (2048, 7168),
     (4096, 3584),
     (8192, 7168),
-    (32768, 3584),  # large scale test
+    (32768, 3584),
 ]
-# use_swizzle=False does not require m%128, add non-aligned sizes
 NO_SWIZZLE_CASES = SWIZZLE_CASES + [(64, 1024), (192, 2048), (320, 3584)]
 
-# (mode, use_swizzle) combinations: every recipe, swizzled and linear.
 QUANT_MODES = [
     (mode, use_swizzle)
     for mode in ("w8a8-mxfp8", "w4a4-nvfp4", "w4a4-mxfp4")
@@ -347,7 +309,6 @@ def test_correctness_nvfp4(m, k):
 
     cuda_packed, cuda_sf = group_wise_quant(x, mode="w4a4-nvfp4")
 
-    # Packed FP4 data (uint8, byte-by-byte)
     assert torch.equal(
         cuda_packed, ref_packed
     ), f"FP4 packed data mismatch for m={m}, k={k}"
@@ -355,9 +316,6 @@ def test_correctness_nvfp4(m, k):
         cuda_sf, ref_sf_cutlass
     ), f"FP4 swizzled scale mismatch for m={m}, k={k}"
 
-    # Dequantized values (allow small error from UE4M3 rounding differences).
-    # ref_sf_logical stores raw UE4M3 bit patterns, so decode them to float32
-    # before dividing ref_dequant back to plain FP4 values.
     cuda_fp4_vals = _unpack_fp4_values(cuda_packed, m, k)
     ref_scale_f32 = ue4m3_to_float32(ref_sf_logical).reshape(m, k // group_size, 1)
     ref_fp4_vals = (
@@ -381,7 +339,6 @@ def test_correctness_fp8_no_swizzle(m, k):
     group_size = 32
     x = torch.randn([m, k], dtype=torch.bfloat16)
 
-    # No swizzle: compare against the logical layout directly
     ref_fp8, ref_sf_logical = ref_per_token_cast_to_fp8(x, group_size)
 
     cuda_fp8, cuda_sf = group_wise_quant(x, mode="w8a8-mxfp8", use_swizzle=False)
@@ -530,10 +487,6 @@ def test_unaligned_m_swizzle_shapes(m):
 
     ref_sf_padded = torch.zeros([m_sf, kb_dim], dtype=torch.uint8)
     ref_sf_padded[:m] = ref_sf_logical.cpu()
-    # Bit-exactness against a reference whose rows past m are zero also proves
-    # the padding rows of the last partial SfAtom are zero: the swizzle scatters
-    # an atom's bytes over the flat buffer, so they cannot be checked with a
-    # plain ``sf[m:]`` slice.
     ref_sf_cutlass = ref_reorder_sf_to_cutlass(ref_sf_padded, m_sf, kb_dim)
     assert torch.equal(
         sf, ref_sf_cutlass.to(sf.device)
@@ -591,11 +544,6 @@ def test_determinism(mode, use_swizzle):
         f"group_wise_quant scale output is not deterministic "
         f"(mode={mode}, use_swizzle={use_swizzle})"
     )
-
-
-# =====================================================================
-# Programmatic Dependent Launch (PDL)
-# =====================================================================
 
 
 @pytest.mark.parametrize(

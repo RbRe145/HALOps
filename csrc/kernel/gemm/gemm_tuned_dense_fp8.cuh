@@ -32,30 +32,44 @@ struct TunedShape {
     std::span<const TunedRow> rows;
 };
 
-inline constexpr TunedRow kDenseFp8TunedN1536K4096[] = {
-    {1792, kFp8_256x160_pair_swap},
-    {2944, kFp8_128x256},
-    {3200, kFp8_128x256, kFp8_256x160_pair_swap},
-    {3328, kFp8_256x160_pair_swap},
-    {3584, kFp8_256x160_pair_swap},
-    {3840, kFp8_256x160_pair_swap},
-    {6016, kFp8_128x256, kFp8_256x160_pair_swap},
-    {6272, kFp8_128x256},
-    {9600, kFp8_256x160_pair_swap, kFp8_256x192_pair_swap},
-    {9728, kFp8_256x256_pair, kFp8_256x160_pair_swap},
-    {9856, kFp8_256x160_pair_swap, kFp8_256x224_pair_swap},
-    {9984, kFp8_256x224_pair_reg160, kFp8_256x160_pair_swap},
-    {12160, kFp8_128x256, kFp8_256x160_pair_swap},
-    {12800, kFp8_256x256_pair, kFp8_256x224_pair_reg160},
-    {13056, kFp8_256x224_pair_reg160},
-    {13568, kFp8_256x192_pair_reg160, kFp8_256x224_pair_reg160},
-    {13696, kFp8_256x160_pair_swap, kFp8_256x224_pair_swap},
-    {13824, kFp8_256x192_pair_reg160, kFp8_256x224_pair_reg160},
-    {14336, kFp8_256x192_pair_reg160, kFp8_256x128_pair},
-};
+struct DenseFp8TunedPlan {
+    static constexpr TunedRow kN1536K4096[] = {
+        {1792, GemmTileSpecs::kFp8_256x160_pair_swap},
+        {2944, GemmTileSpecs::kFp8_128x256},
+        {3200, GemmTileSpecs::kFp8_128x256,
+         GemmTileSpecs::kFp8_256x160_pair_swap},
+        {3328, GemmTileSpecs::kFp8_256x160_pair_swap},
+        {3584, GemmTileSpecs::kFp8_256x160_pair_swap},
+        {3840, GemmTileSpecs::kFp8_256x160_pair_swap},
+        {6016, GemmTileSpecs::kFp8_128x256,
+         GemmTileSpecs::kFp8_256x160_pair_swap},
+        {6272, GemmTileSpecs::kFp8_128x256},
+        {9600, GemmTileSpecs::kFp8_256x160_pair_swap,
+         GemmTileSpecs::kFp8_256x192_pair_swap},
+        {9728, GemmTileSpecs::kFp8_256x256_pair,
+         GemmTileSpecs::kFp8_256x160_pair_swap},
+        {9856, GemmTileSpecs::kFp8_256x160_pair_swap,
+         GemmTileSpecs::kFp8_256x224_pair_swap},
+        {9984, GemmTileSpecs::kFp8_256x224_pair_reg160,
+         GemmTileSpecs::kFp8_256x160_pair_swap},
+        {12160, GemmTileSpecs::kFp8_128x256,
+         GemmTileSpecs::kFp8_256x160_pair_swap},
+        {12800, GemmTileSpecs::kFp8_256x256_pair,
+         GemmTileSpecs::kFp8_256x224_pair_reg160},
+        {13056, GemmTileSpecs::kFp8_256x224_pair_reg160},
+        {13568, GemmTileSpecs::kFp8_256x192_pair_reg160,
+         GemmTileSpecs::kFp8_256x224_pair_reg160},
+        {13696, GemmTileSpecs::kFp8_256x160_pair_swap,
+         GemmTileSpecs::kFp8_256x224_pair_swap},
+        {13824, GemmTileSpecs::kFp8_256x192_pair_reg160,
+         GemmTileSpecs::kFp8_256x224_pair_reg160},
+        {14336, GemmTileSpecs::kFp8_256x192_pair_reg160,
+         GemmTileSpecs::kFp8_256x128_pair},
+    };
 
-inline constexpr TunedShape kDenseFp8Tuned[] = {
-    {1536, 4096, kDenseFp8TunedN1536K4096},
+    static constexpr TunedShape kShapes[] = {
+        {1536, 4096, kN1536K4096},
+    };
 };
 
 }  // namespace halops

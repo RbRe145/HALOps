@@ -30,11 +30,6 @@ from tests.utils.gemm_utils import (
 EPS = 1e-6
 
 
-# =====================================================================
-# Reference implementation
-# =====================================================================
-
-
 def ref_rms_norm(x, w):
     """fp32 RMSNorm rounded to bf16."""
     xf = x.float()
@@ -48,24 +43,15 @@ def make_inputs(m, k):
     return x, w
 
 
-# =====================================================================
-# Correctness tests
-# =====================================================================
-
-
 @pytest.mark.parametrize("use_swizzle", [True, False], ids=["sfatom", "rowmajor"])
 @pytest.mark.parametrize("k", [1024, 4096, 8192], ids=lambda k: f"k{k}")
 @pytest.mark.parametrize(
     "m",
     [
-        # Decode sizes: one partial SfAtom of scale rows.
         pytest.param(1, id="m1"),
         pytest.param(16, id="m16"),
-        # Exactly one SfAtom.
         pytest.param(128, id="m128"),
-        # Partial last SfAtom.
         pytest.param(200, id="m200"),
-        # Prefill sizes.
         pytest.param(1536, id="m1536"),
         pytest.param(3072, id="m3072"),
     ],
@@ -107,11 +93,6 @@ def test_rms_norm_quant_empty_input():
     q, sf = rms_norm_quant(x, w, EPS)
     assert q.shape == (0, k)
     assert sf.shape == (sfatom_rows(0), k // MXFP8_BLOCK_SIZE)
-
-
-# =====================================================================
-# Error input tests
-# =====================================================================
 
 
 @pytest.mark.parametrize(

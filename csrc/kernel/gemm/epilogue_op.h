@@ -32,8 +32,6 @@ constexpr bool IsQuantOp(EpilogueOp op) {
            op == EpilogueOp::SituQuant || op == EpilogueOp::SigmoidGateMulQuant;
 }
 
-inline constexpr int kGluInterleave = 16;
-
 struct SituCoef {
     float inv_beta = 0.0f;
     float gate_up_scale = 0.0f;

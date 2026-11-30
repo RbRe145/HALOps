@@ -38,11 +38,6 @@ from tests.utils.gemm_utils import (
 )
 
 
-# =====================================================================
-# Reference implementation
-# =====================================================================
-
-
 def ref_group_contiguous_gemm(
     x, w, sfa, sfb, expert_ids, num_experts, token_nums=None, bias=None, block_size=32
 ):
@@ -54,13 +49,12 @@ def ref_group_contiguous_gemm(
     """
     N = w.shape[1]
 
-    sfa_scale = ue8m0_to_float32(sfa)  # (M_total, k_blocks)
-    sfb_scale = ue8m0_to_float32(sfb)  # (num_experts, N, k_blocks)
+    sfa_scale = ue8m0_to_float32(sfa)
+    sfb_scale = ue8m0_to_float32(sfb)
 
     ref_out = torch.zeros([x.shape[0], N], dtype=torch.bfloat16)
 
     if token_nums is not None:
-        # Contiguous layout: slice directly by offset
         offset = 0
         for expert_id in range(num_experts):
             m = int(token_nums[expert_id])
@@ -133,11 +127,6 @@ def ref_group_contiguous_gemm_w4a4(x_fp4_float, w_fp4_float, expert_ids, num_exp
     return ref_out
 
 
-# =====================================================================
-# Kernel invocation and input construction
-# =====================================================================
-
-
 def group_contiguous_gemm_wrapper(
     x, w, sfa, sfb, expert_ids, bias=None, alpha=None, sm_count=-1, mode="w8a8-mxfp8"
 ):
@@ -155,10 +144,8 @@ def make_contiguous_expert_ids(m, num_experts, tile_m):
     Returns: expert_ids [m], int32; token_nums_per_expert [num_experts], int32;
     actual number of experts used.
     """
-    # Each expert gets at least tile_m rows (skip if insufficient)
     max_experts = m // tile_m
     actual_experts = min(num_experts, max_experts)
-    # Even split: each expert gets m // actual_experts rows, aligned to tile_m
     per_expert = (m // actual_experts // tile_m) * tile_m
     assert (
         per_expert >= tile_m
@@ -172,7 +159,6 @@ def make_contiguous_expert_ids(m, num_experts, tile_m):
             if e < actual_experts - 1
             else (m - per_expert * (actual_experts - 1))
         )
-        # Ensure the last expert's token count is also aligned
         count = (count // tile_m) * tile_m
         if count <= 0:
             actual_experts = e
@@ -241,7 +227,6 @@ def make_nvfp4_inputs(m, n, k, num_experts, tile_m):
     sfa = reorder_sf_to_cutlass(sfa_logical, m, kb_dim)
     sfb = reorder_sf_to_cutlass(sfb_logical, n, kb_dim)
 
-    # W4A4 requires per-expert alpha scaling factor [num_experts] (fp32)
     alpha = torch.ones([num_experts], dtype=torch.float32)
 
     return SimpleNamespace(
@@ -282,7 +267,6 @@ def make_mxfp4_inputs(m, n, k, num_experts, tile_m):
     sfa = reorder_sf_to_cutlass(sfa_logical, m, kb_dim)
     sfb = reorder_sf_to_cutlass(sfb_logical, n, kb_dim)
 
-    # MXFP4 has no per-expert alpha: the UE8M0 block scales carry the full scale.
     return SimpleNamespace(
         m=m,
         num_experts=num_experts,
@@ -313,10 +297,6 @@ def assert_close_per_expert(output, ref_out, token_nums, tol):
         )
         offset += m
 
-
-# =====================================================================
-# Accuracy tests
-# =====================================================================
 
 FULL_N, FULL_K = 7168, 3584
 
@@ -381,16 +361,6 @@ def test_group_contiguous_nvfp4(m, n, k, num_experts, tile_m):
     assert_close_per_expert(output, ref_out, inp.token_nums, W4A4_TOL)
 
 
-# =====================================================================
-# Unsupported-input checks
-# =====================================================================
-
-
-# =====================================================================
-# MXFP4 accuracy tests
-# =====================================================================
-
-
 @pytest.mark.parametrize(
     "m, n, k, num_experts, tile_m",
     [
@@ -416,11 +386,6 @@ def test_group_contiguous_mxfp4(m, n, k, num_experts, tile_m):
     assert_close_per_expert(output, ref_out, inp.token_nums, W4A4_TOL)
 
 
-# =====================================================================
-# W4A8-MXFP4 accuracy tests (fp8 e4m3 activation x packed fp4 e2m1 weight)
-# =====================================================================
-
-
 def make_w4a8_mxfp4_inputs(m, n, k, num_experts, tile_m):
     """Build W4A8-MXFP4 inputs: fp8 A and packed-fp4 B, both UE8M0 group-32."""
     expert_ids, token_nums, num_experts = make_contiguous_expert_ids(
@@ -431,14 +396,11 @@ def make_w4a8_mxfp4_inputs(m, n, k, num_experts, tile_m):
     x_origin = torch.randn([m, k], dtype=torch.bfloat16)
     w_origin = torch.randn([num_experts, n, k], dtype=torch.bfloat16)
 
-    # A: unpacked fp8 e4m3 with a group-32 UE8M0 scale (same recipe as w8a8).
     x, sfa_logical = per_token_cast_to_fp8(x_origin, 32)
-    # B: packed fp4 e2m1 with a group-32 UE8M0 scale (same recipe as w4a4-mxfp4).
     w_packed, sfb_logical, w_fp4_float = per_block_cast_to_mxfp4(
         w_origin, MXFP4_BLOCK_SIZE
     )
 
-    # Dequantize A to float so the shared w4a4 matmul reference can consume it.
     sfa_expanded = torch.repeat_interleave(ue8m0_to_float32(sfa_logical), 32, dim=1)
     x_deq_float = x.to(torch.float32) * sfa_expanded
 
@@ -486,11 +448,6 @@ def test_group_contiguous_w4a8_mxfp4(m, n, k, num_experts, tile_m):
     assert_close_per_expert(output, ref_out, inp.token_nums, W4A4_TOL)
 
 
-# =====================================================================
-# Unsupported-input checks
-# =====================================================================
-
-
 def run_mxfp4_alpha():
     m, n, k, num_experts = 128, 256, 512, 1
     x = torch.empty([m, k // 2], dtype=torch.uint8)
@@ -509,7 +466,6 @@ def run_mxfp4_bad_sf_k():
     m, n, k, num_experts = 128, 256, 512, 1
     x = torch.empty([m, k // 2], dtype=torch.uint8)
     w = torch.empty([num_experts, n, k // 2], dtype=torch.uint8)
-    # NVFP4-shaped scales (K // 16) must be rejected for MXFP4.
     sfa = torch.empty([m, k // 16], dtype=torch.uint8)
     sfb = torch.empty([num_experts, n, k // 16], dtype=torch.uint8)
     expert_ids = torch.zeros([m], dtype=torch.int32)
@@ -563,7 +519,6 @@ def run_w4a8_mxfp4(m_per_expert=128, bias=False, alpha=False):
             {"bias": True}, "W4A8 mode does not support bias yet", id="w4a8_bias"
         ),
         pytest.param({"alpha": True}, "W4A8 mode does not take alpha", id="w4a8_alpha"),
-        # The per-expert M must be 64 or a multiple of 128.
         pytest.param(
             {"m_per_expert": 192},
             "No contiguous w4a8-mxfp4 tile for M=192",

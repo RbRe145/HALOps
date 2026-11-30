@@ -95,7 +95,7 @@ void GroupMaskedGemm(const torch::Tensor& input, const torch::Tensor& weight,
              .has_bias = bias.has_value()},
             stream);
     } else if (mode == "w4a8-mxfp4") {
-        const int k = weight.size(2) * 2;  // 2 FP4 per packed byte
+        const int k = weight.size(2) * 2;
         TORCH_CHECK(input.size(1) == k,
                     "W4A8 input K (unpacked fp8) must match unpacked weight K, "
                     "got input K=",
@@ -109,7 +109,7 @@ void GroupMaskedGemm(const torch::Tensor& input, const torch::Tensor& weight,
         TORCH_CHECK(
             !alpha.has_value(),
             "W4A8 mode does not take alpha; scales are per-group UE8M0.");
-        const int sf_k = k / 32;  // UE8M0 group-32 scale on both A and B
+        const int sf_k = k / 32;
         TORCH_CHECK(sfa.size(-1) == sf_k && sfb.size(-1) == sf_k,
                     "W4A8 'w4a8-mxfp4' (UE8M0 per 32) requires SF K = ", sf_k,
                     ", got sfa K=", sfa.size(-1), " and sfb K=", sfb.size(-1),
@@ -123,7 +123,7 @@ void GroupMaskedGemm(const torch::Tensor& input, const torch::Tensor& weight,
                                                           .has_bias = false},
                                                          stream);
     } else {
-        const int k = weight.size(2) * 2;  // 2 FP4 per packed byte
+        const int k = weight.size(2) * 2;
         TORCH_CHECK(
             input.size(1) == weight.size(2),
             "packed input K/2 must match packed weight K/2, got input K/2=",

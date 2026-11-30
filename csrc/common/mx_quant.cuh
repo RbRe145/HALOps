@@ -17,6 +17,8 @@
 #include <cuda_bf16.h>
 #include <cuda_fp8.h>
 #include <cutlass/float8.h>
+#include <stdint.h>
+#include <string.h>
 
 #include "common/ptx.cuh"
 #include "cutlass/detail/sm100_blockscaled_layout.hpp"
@@ -88,8 +90,6 @@ CUTE_DEVICE __nv_bfloat162 abs_max(const __nv_bfloat162* v) {
 
 CUTE_DEVICE uint32_t e4m3x4(__nv_bfloat162 v0, __nv_bfloat162 v1,
                             __nv_bfloat162 scale) {
-    // SATFINITE saturates finite values but keeps NaN; __hmax2 returns the
-    // non-NaN operand, so NaN becomes -448 as in quant_e4m3_group.
     const __nv_bfloat162 lo = __float2bfloat162_rn(-kE4m3Max);
     const auto cvt = [&](__nv_bfloat162 v) {
         const __nv_bfloat162 p = __hmax2(__hmul2(v, scale), lo);
@@ -138,6 +138,24 @@ CUTE_DEVICE uint32_t sf_quad_word(uint8_t e) {
     w |= __shfl_down_sync(mask, w, 1, kAtomCols) << 8;
     w |= __shfl_down_sync(mask, w, 2, kAtomCols) << 16;
     return w;
+}
+
+/// Encodes val as the bits of a non-negative E4M3 value, clamped to its range.
+/// For non-negative values the __nv_fp8_e4m3 bit pattern equals UE4M3 (sign
+/// bit 0, bias 7).
+CUTE_DEVICE uint8_t float32_to_ue4m3(float val) {
+    val = fmaxf(fminf(val, kE4m3Max), 0.0f);
+    __nv_fp8_e4m3 fp8_val(val);
+    uint8_t bits;
+    memcpy(&bits, &fp8_val, sizeof(uint8_t));
+    return bits;
+}
+
+/// Decodes the bits produced by float32_to_ue4m3.
+CUTE_DEVICE float ue4m3_to_float32(uint8_t bits) {
+    __nv_fp8_e4m3 fp8_val;
+    memcpy(&fp8_val, &bits, sizeof(uint8_t));
+    return static_cast<float>(fp8_val);
 }
 
 CUTE_DEVICE int64_t sf_atom_offset(int64_t row, int kb, int kb_dim) {

@@ -40,19 +40,14 @@ from tests.utils.gemm_utils import (
 FP8_BLOCK_SIZE = 32
 
 
-# =====================================================================
-# Reference implementation
-# =====================================================================
-
-
 def ref_gemm(x, w, sfa, sfb, block_size=32):
     """
     Reference implementation of single-expert FP8 GEMM.
     x: (m, k) fp8, w: (n, k) fp8
     sfa: (m, k//block_size) ue8m0, sfb: (n, k//block_size) ue8m0
     """
-    sfa_scale = ue8m0_to_float32(sfa)  # (m, k_blocks)
-    sfb_scale = ue8m0_to_float32(sfb)  # (n, k_blocks)
+    sfa_scale = ue8m0_to_float32(sfa)
+    sfb_scale = ue8m0_to_float32(sfb)
 
     x_f32 = x.to(torch.float32)
     sfa_expanded = torch.repeat_interleave(sfa_scale, block_size, dim=1)
@@ -72,11 +67,6 @@ def ref_gemm_w4a4(x_fp4_float, w_fp4_float):
     pass values already dequantized with their own scale factors.
     """
     return torch.matmul(x_fp4_float, w_fp4_float.T).to(torch.bfloat16)
-
-
-# =====================================================================
-# Kernel invocation and input builders
-# =====================================================================
 
 
 def gemm_wrapper(
@@ -118,7 +108,6 @@ def make_nvfp4_inputs(m, n, k):
     sfa = reorder_sf_to_cutlass(sfa_logical, m, kb_dim)
     sfb = reorder_sf_to_cutlass(sfb_logical, n, kb_dim)
 
-    # Single expert: alpha is [1]
     alpha = torch.ones([1], dtype=torch.float32)
     return dict(
         x_packed=x_packed,
@@ -147,7 +136,6 @@ def make_mxfp4_inputs(m, n, k):
     sfa = reorder_sf_to_cutlass(sfa_logical, m, kb_dim)
     sfb = reorder_sf_to_cutlass(sfb_logical, n, kb_dim)
 
-    # MXFP4 has no global alpha: the UE8M0 block scales carry the full scale.
     return dict(
         x_packed=x_packed,
         w_packed=w_packed,
@@ -176,11 +164,6 @@ def make_empty_inputs(m, n, k, mode, x_shape=None, out_shape=None):
         raise ValueError(f"Unsupported mode for empty inputs: {mode!r}")
     out = torch.empty(out_shape or [m, n], dtype=torch.bfloat16)
     return x, w, sfa, sfb, out, alpha
-
-
-# =====================================================================
-# W8A8-MXFP8 (FP8) tests
-# =====================================================================
 
 
 @pytest.mark.parametrize(
@@ -329,11 +312,6 @@ def test_gemm_no_out_of_bounds_write(m, n, k, epilogue):
     assert (sf_buf[sf_len:] == sentinel).all()
 
 
-# =====================================================================
-# W4A4 (NVFP4) tests
-# =====================================================================
-
-
 @pytest.mark.parametrize(
     "m, n, k",
     [
@@ -360,11 +338,6 @@ def test_gemm_nvfp4(m, n, k):
         **W4A4_TOL,
         msg=lambda s: f"W4A4 dense_gemm m={m}, n={n}, k={k}: {s}",
     )
-
-
-# =====================================================================
-# W4A4 (MXFP4) tests
-# =====================================================================
 
 
 @pytest.mark.parametrize(
@@ -425,11 +398,6 @@ def test_gemm_mxfp4_bad_scale_shape():
         dense_gemm(x, w, sfa, sfb, out, None, None, -1, "w4a4-mxfp4")
 
 
-# =====================================================================
-# Unsupported shapes
-# =====================================================================
-
-
 @pytest.mark.parametrize(
     "mode, m, n, k, x_shape, out_shape, expected",
     [
@@ -443,7 +411,6 @@ def test_gemm_mxfp4_bad_scale_shape():
             "No dense w8a8-mxfp8 tile for M=128 (grid M=128), N=256, K=96",
             id="w8a8_mxfp8_bad_k",
         ),
-        # Shape-aware dispatch includes N=128 tiles; N=255 fits none of them.
         pytest.param(
             "w8a8-mxfp8",
             128,
@@ -492,11 +459,6 @@ def test_gemm_unsupported_shapes(mode, m, n, k, x_shape, out_shape, expected):
         dense_gemm(x, w, sfa, sfb, out, None, alpha, -1, mode)
 
 
-# =====================================================================
-# Determinism
-# =====================================================================
-
-
 def test_gemm_w8a8_mxfp8_determinism():
     """Determinism: identical inputs must produce bitwise-identical outputs."""
     inp = make_w8a8_mxfp8_inputs(128, 256, 256)
@@ -522,11 +484,6 @@ def test_gemm_nvfp4_determinism():
     out1 = gemm_wrapper(*args, alpha=inp["alpha"], sm_count=-1, mode="w4a4-nvfp4")
     out2 = gemm_wrapper(*args, alpha=inp["alpha"], sm_count=-1, mode="w4a4-nvfp4")
     assert torch.equal(out1, out2), "W4A4 dense_gemm output is not deterministic"
-
-
-# =====================================================================
-# Unaligned M (activation and output are not padded)
-# =====================================================================
 
 
 def make_mode_inputs(mode, m, n, k):
@@ -630,11 +587,6 @@ def test_gemm_unaligned_m_bias_requires_multiple_of_256():
             -1,
             "w8a8-mxfp8",
         )
-
-
-# =====================================================================
-# Programmatic Dependent Launch (PDL)
-# =====================================================================
 
 
 @pytest.mark.parametrize(

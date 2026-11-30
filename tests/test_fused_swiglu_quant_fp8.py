@@ -26,7 +26,6 @@ from tests.utils.swiglu_utils import (
 )
 
 
-# (group_num, group_size, H)
 SHAPE_CASES = [
     (4, 128, 2048),
     (20, 128, 14336),
@@ -35,15 +34,12 @@ SHAPE_CASES = [
     (8, 512, 7168),
 ]
 
-# H=2*hidden; FP8 num_iters = hidden / 128
-# num_iters % 4 == 2: hidden in {256, 768} -> H in {512, 1536}
-# odd num_iters: hidden in {128, 384, 896} -> H in {256, 768, 1792}
 REMAINDER_CASES = [
-    (4, 128, 512),  # num_iters=2 (pair-remainder)
-    (4, 128, 1536),  # num_iters=6 (one quad + one pair)
-    (4, 128, 256),  # num_iters=1 (single-remainder only)
-    (4, 128, 768),  # num_iters=3 (one pair + single)
-    (4, 128, 1792),  # num_iters=7 (one quad + pair + single)
+    (4, 128, 512),
+    (4, 128, 1536),
+    (4, 128, 256),
+    (4, 128, 768),
+    (4, 128, 1792),
 ]
 
 EDGE_TOKEN_NUMS = [
@@ -77,7 +73,6 @@ def _make_invalid_input(case):
     if case == "int64_token_nums":
         return base_x, base_tn.long()
     if case == "non_contiguous_input":
-        # Take every-other row to break row contiguity
         big_x = torch.randn([E * M * 2, H]).to(torch.bfloat16)
         nc = big_x[::2]
         assert not nc.is_contiguous()
@@ -85,7 +80,6 @@ def _make_invalid_input(case):
     if case == "cpu_tensors":
         return base_x.cpu(), base_tn.cpu()
     if case == "hidden_not_divisible_by_128":
-        # FP8 hidden not divisible by 128: hidden=64 -> H=128
         return torch.randn([E * M, 128]).to(torch.bfloat16), base_tn
     raise ValueError(f"unknown invalid-input case: {case}")
 

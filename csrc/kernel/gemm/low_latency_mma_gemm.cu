@@ -29,8 +29,8 @@ void LowLatencyMmaGemm(const torch::Tensor& input, const torch::Tensor& weight,
                        const int sm_count, const bool use_pdl,
                        const bool use_sigmoid) {
     const CudaDeviceGuard device_guard(input.device());
-    ResolveLlShapes(input, weight, sfa, sfb, input2, weight2, sfa2, sfb2,
-                    output2);
+    ResolveLlShapes<LlGemmConfig>(input, weight, sfa, sfb, input2, weight2,
+                                  sfa2, sfb2, output2);
     TORCH_CHECK(!use_sigmoid || !weight2.has_value(),
                 "low_latency_mma_gemm use_sigmoid does not support input2 or "
                 "output2");

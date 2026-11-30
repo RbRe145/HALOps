@@ -15,6 +15,7 @@
 #include <optional>
 #include <string>
 
+#include "common/sm100_arch.cuh"
 #include "kernel/gemm/gemm_dispatch.cuh"
 #include "kernel/gemm/gemm_utils.h"
 
@@ -50,7 +51,6 @@ void DenseGemm(const torch::Tensor& input, const torch::Tensor& weight,
     const cudaStream_t stream = GetCurrentCUDAStream(input);
 
     const int m_sf = AlignSfM(m);
-    // still need to pass a rounded-up M to the kernel when using the bias tile.
     const bool bias_tile =
         bias.has_value() && epilogue != EpilogueOp::SituQuant;
     const int m_shape = (m < kSfAtomM || bias_tile) ? m : m_sf;
@@ -79,8 +79,6 @@ void DenseGemm(const torch::Tensor& input, const torch::Tensor& weight,
         params.ptr_a = input.data_ptr();
         params.ptr_b = weight.data_ptr();
         params.ptr_sfa = sfa.data_ptr();
-        // sfb is the quantizer's uint8 SfAtom weight scale, used as-is: a
-        // 224-wide tile reads it as a run of atoms plus a 32-row rewrite.
         TORCH_CHECK(sfb.scalar_type() == torch::kUInt8,
                     "sfb must be the uint8 SfAtom weight scale that "
                     "group_wise_quant returns");
@@ -124,7 +122,7 @@ void DenseGemm(const torch::Tensor& input, const torch::Tensor& weight,
                             static_cast<int>(epilogue), " for ", mode);
         }
     } else {
-        const int k = weight.size(1) * 2;  // 2 FP4 per packed byte
+        const int k = weight.size(1) * 2;
         TORCH_CHECK(
             input.size(1) == weight.size(1),
             "packed input K/2 must match packed weight K/2, got input K/2=",
