@@ -52,7 +52,7 @@ struct GemmKernelConfig {
     static constexpr int KBlockM = 256;
     static constexpr int KBlockN = 128;
     static constexpr int KBlockK = 128;
-    static constexpr bool IsPairUmma = true;  // 2-CTA pair-UMMA
+    static constexpr bool IsPairUmma = true;
     static constexpr int KClusterM = 2;
     static constexpr int KClusterN = 1;
     static constexpr int KPrologueStages = 2;
@@ -65,8 +65,6 @@ struct GemmKernelConfig {
     static constexpr bool SwapAB = false;
     static constexpr bool KIsFP4 = false;
     static constexpr bool HasAlpha = false;
-    // Scale-factor vector size: 16 = NVFP4 (UE4M3), 32 = MXFP4 (UE8M0). Fixes
-    // the MMA and SF atom shapes, so it is a compile-time config.
     static constexpr int KSfVecSize = 16;
     static constexpr int KNumRegsEpilogue = 208;
     static constexpr bool SkipTmemFence = false;
@@ -74,29 +72,24 @@ struct GemmKernelConfig {
     static constexpr bool KSwapSfbRun = false;
 };
 
-static constexpr int get_num_warps(int load_c_warp_id, bool add_bias) {
+constexpr int get_num_warps(int load_c_warp_id, bool add_bias) {
     int last_warp = add_bias ? load_c_warp_id : (load_c_warp_id - 1);
     return ((last_warp + 4) / 4) * 4;
 }
 
 template <class GmemStrideType, class Element, class EpilogueTile_MN>
 constexpr auto sm100_get_epilogue_smem_swizzle_layout_atom() {
-    // Get the max contiguous tile usable by TMA
     [[maybe_unused]] auto tma_tile =
         cute::transform(EpilogueTile_MN{}, [](auto const& epi_tile) {
-            // assumes get<0>(epi_tile) is coalesced and unit stride
             return cute::size<0>(cute::coalesce(cute::right_inverse(
                 cute::make_layout(cute::get<0>(epi_tile)))));
         });
 
-    // ColMajor C/D (M-major)
     if constexpr (cutlass::detail::is_major<0>(GmemStrideType{})) {
         return cutlass::gemm::collective::detail::sm100_smem_selector<
             cute::UMMA::Major::MN, Element, decltype(cute::get<0>(tma_tile)),
             decltype(cute::get<1>(tma_tile))>();
-    }
-    // RowMajor C/D (N-major)
-    else if constexpr (cutlass::detail::is_major<1>(GmemStrideType{})) {
+    } else if constexpr (cutlass::detail::is_major<1>(GmemStrideType{})) {
         return cutlass::gemm::collective::detail::sm100_smem_selector<
             cute::UMMA::Major::K, Element, decltype(cute::get<0>(tma_tile)),
             decltype(cute::get<1>(tma_tile))>();
