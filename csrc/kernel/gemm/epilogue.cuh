@@ -79,6 +79,18 @@ class CollectiveEpilogue {
         static_cast<uint32_t>(cute::cosize_v<SmemLayoutStageC> * sizeof(TypeC));
 
     static constexpr int KBiasStages = KernelTraits::KBiasStages;
+    static constexpr uint16_t KMcastMaskC = 0;
+    static constexpr int KGateRound = 2;
+    static constexpr int KGluInterleave = 16;
+    static constexpr int KHalfBits = 16;
+    static constexpr int KTmemLaneShift = 16;
+    static constexpr int KQuadRegs = 4;
+    static constexpr int KBitsPerByte = 8;
+    static constexpr int KFp8PerWord = 4;
+    static constexpr int KAccReleaseAhead = 3;
+    static constexpr int KSfGroupsPerWord = 4;
+    static constexpr uint32_t KLowHalfMask = 0xffffu;
+    static constexpr uint32_t KReplicateHalf = 0x10001u;
 
     struct Arguments {
         TypeC const* ptr_c;
@@ -162,7 +174,7 @@ class CollectiveEpilogue {
                                BiasPipeline& bias_pipeline,
                                SharedStorage& shared_storage,
                                TileScheduler<KernelTraits>& scheduler) {
-        auto tx_in_warp = threadIdx.x % 32;
+        auto tx_in_warp = threadIdx.x % cutlass::NumThreadsPerWarp;
 
         int block_rank_in_cluster = cute::block_rank_in_cluster();
 
@@ -173,9 +185,6 @@ class CollectiveEpilogue {
             cluster_layout_vmnk.get_flat_coord(block_rank_in_cluster);
         int cta_v = cute::get<0>(cta_coord_vmnk);
 
-        constexpr uint16_t mcast_mask_c = 0;
-
-        // gC: (EpiM, EpiN, num_m_tiles, num_n_tiles, num_experts)
         cute::Tensor mC = epilogue_params.tma_load_c.get_tma_tensor(
             cute::make_shape(epilogue_params.m, epilogue_params.n,
                              epilogue_params.num_experts));
@@ -184,7 +193,6 @@ class CollectiveEpilogue {
 
         cute::Tensor sC = shared_storage.tensor_sC();
 
-        // Flatten (EpiM, EpiN) into one TMA mode on both sides.
         auto [tma_gC, tma_sC] = cute::tma_partition(
             epilogue_params.tma_load_c, cute::group_modes<0, 2>(sC),
             cute::group_modes<0, 2>(gC));
@@ -197,7 +205,6 @@ class CollectiveEpilogue {
             uint32_t n_idx = scheduler.n_idx();
             uint32_t expert_idx = scheduler.expert_idx();
 
-            // Each CTA of the MMA pair owns one epilogue M tile.
             uint32_t epi_m_idx = m_idx * KNumCTA + cta_v;
 
             bias_pipeline.producer_acquire(bias_pipe_producer_state);
@@ -210,12 +217,10 @@ class CollectiveEpilogue {
                 cute::copy(epilogue_params.tma_load_c.with(
                                *bias_pipeline.producer_get_barrier(
                                    bias_pipe_producer_state),
-                               mcast_mask_c),
+                               uint16_t{KMcastMaskC}),
                            tma_gC(cute::_, epi_m_idx, n_idx, expert_idx),
                            tma_sC(cute::_, stage_idx));
 
-                // Must stay single-lane: producer_commit arrives
-                // unconditionally and the full barrier expects one arrival.
                 bias_pipeline.producer_commit(bias_pipe_producer_state);
             }
 
@@ -226,7 +231,6 @@ class CollectiveEpilogue {
         bias_pipeline.producer_tail(bias_pipe_producer_state);
     }
 
-    // D rows of one CTA tile, unswapped (dim 0 normally, dim 1 for SwapAB).
     static constexpr int KTileRows = cute::size < SwapAB ? 1
                                                          : 0 > (CtaShape_MNK{});
 
@@ -337,13 +341,13 @@ class CollectiveEpilogue {
             cutlass::arch::NamedBarrier::arrive(overlap_bar_threads, 0);
         } else {
             cutlass::arch::NamedBarrier wg_barrier(
-                cutlass::NumThreadsPerWarpGroup, 1 /*barrier id*/);
+                cutlass::NumThreadsPerWarpGroup, 1);
             wg_barrier.arrive_and_wait();
             if (threadIdx.x ==
                 warp_group_idx * cutlass::NumThreadsPerWarpGroup) {
                 cutlass::arch::ClusterBarrier::arrive(
                     &shared_storage.overlap_cluster_bar,
-                    cute::block_rank_in_cluster() - cta_v, true /*pred*/);
+                    cute::block_rank_in_cluster() - cta_v, true);
             }
         }
     }
@@ -390,8 +394,9 @@ class CollectiveEpilogue {
             cute::min(kChunk * kRowVecs, int{cutlass::NumThreadsPerWarpGroup});
         constexpr int kVecs = kChunk * kRowVecs / kStores;
         constexpr int kLoads = kChunk / kMatRows;
-        constexpr uint32_t kHalfLanes = cutlass::NumThreadsPerHalfWarp << 16;
-        constexpr int kVals = 4 / KAccColsPerOut;
+        constexpr uint32_t kHalfLanes = cutlass::NumThreadsPerHalfWarp
+                                        << KTmemLaneShift;
+        constexpr int kVals = KQuadRegs / KAccColsPerOut;
         constexpr int kBankRows = cute::max(1, kBankBytes / kRow);
         using SfRow = cute::conditional_t<KGlu, uint16_t, uint32_t>;
 
@@ -456,7 +461,7 @@ class CollectiveEpilogue {
                 const TypeC* base = epilogue_params.ptr_gate + col0 +
                                     w * cutlass::NumThreadsPerWarp +
                                     kMatRows * (lane % kQuad);
-                constexpr int kRound = 2;
+                constexpr int kRound = KGateRound;
                 uint32_t dep = 0;
                 CUTLASS_PRAGMA_UNROLL
                 for (int i0 = 0; i0 < kMyChunks; i0 += kRound) {
@@ -530,8 +535,8 @@ class CollectiveEpilogue {
                         .tmem_accumulators(cute::_, cute::_, cute::_,
                                            acc_pipe_consumer_state.index())
                         .data()) +
-                ((uint32_t)(w * cutlass::NumThreadsPerWarp) << 16);
-            using ChunkRaw = uint32_t[kLoads][2][4];
+                ((uint32_t)(w * cutlass::NumThreadsPerWarp) << KTmemLaneShift);
+            using ChunkRaw = uint32_t[kLoads][2][KQuadRegs];
             using ChunkVals = __nv_bfloat162[kLoads][kVals];
             using ChunkMax = uint32_t[kLoads];
             const auto tmem_load_chunk = [&](int i, ChunkRaw& r) {
@@ -540,10 +545,11 @@ class CollectiveEpilogue {
                     const uint32_t a =
                         acc + (wg + i * KEpilogueWgs) * kChunk + l * kMatRows;
                     cute::SM100_TMEM_LOAD_16dp256b1x::copy(
-                        a, r[l][0][0], r[l][0][1], r[l][0][2], r[l][0][3]);
+                        a, r[l][0][0], r[l][0][1], r[l][0][2],
+                        r[l][0][KQuadRegs - 1]);
                     cute::SM100_TMEM_LOAD_16dp256b1x::copy(
                         a + kHalfLanes, r[l][1][0], r[l][1][1], r[l][1][2],
-                        r[l][1][3]);
+                        r[l][1][KQuadRegs - 1]);
                 }
             };
             const auto to_vals = [&](int i, const ChunkRaw& r, ChunkVals& v) {
@@ -621,10 +627,12 @@ class CollectiveEpilogue {
                     auto& dst = *reinterpret_cast<cute::uint128_t*>(
                         buf + st_off + l * kMatRows * kRow);
                     if constexpr (KQuantD) {
-                        const uint32_t e_lo = scale_of_exp8(m[l] & 0xffffu);
-                        const uint32_t e_hi = scale_of_exp8(m[l] >> 16);
+                        const uint32_t e_lo =
+                            scale_of_exp8(m[l] & KLowHalfMask);
+                        const uint32_t e_hi = scale_of_exp8(m[l] >> KHalfBits);
                         const uint32_t sc_bits =
-                            multiplier_bits(e_lo) | multiplier_bits(e_hi) << 16;
+                            multiplier_bits(e_lo) | multiplier_bits(e_hi)
+                                                        << KHalfBits;
                         const __nv_bfloat162 sc =
                             reinterpret_cast<const __nv_bfloat162&>(sc_bits);
                         if constexpr (KGlu) {
@@ -633,7 +641,7 @@ class CollectiveEpilogue {
                         } else {
                             cute::SM100_U8x8_STSM_T::copy(
                                 e4m3x4(v[l][0], v[l][1], sc),
-                                e4m3x4(v[l][2], v[l][3], sc), dst);
+                                e4m3x4(v[l][2], v[l][KQuadRegs - 1], sc), dst);
                         }
                         if (lane < kMatRows && w % KAccColsPerOut == 0) {
                             sf_buf[(l * kMatRows + 2 * (lane % kQuad) +
@@ -644,9 +652,10 @@ class CollectiveEpilogue {
                         }
                     } else {
                         const auto& u =
-                            reinterpret_cast<const uint32_t(&)[4]>(v[l]);
-                        cute::SM90_U16x8_STSM_T::copy(u[0], u[1], u[2], u[3],
-                                                      dst);
+                            reinterpret_cast<const uint32_t(&)[KQuadRegs]>(
+                                v[l]);
+                        cute::SM90_U16x8_STSM_T::copy(u[0], u[1], u[2],
+                                                      u[KQuadRegs - 1], dst);
                     }
                 }
                 cutlass::arch::NamedBarrier::sync(
@@ -698,7 +707,7 @@ class CollectiveEpilogue {
                 stage_chunk(i, cv[i % 2], cm[i % 2]);
                 if (i + 2 < kMyChunks) {
                     cutlass::arch::fence_view_async_tmem_load();
-                    if (i + 3 == kMyChunks) {
+                    if (i + KAccReleaseAhead == kMyChunks) {
                         acc_pipeline.consumer_release(acc_pipe_consumer_state);
                     }
                 }
@@ -734,7 +743,7 @@ class CollectiveEpilogue {
             constexpr int kGroups =
                 KQuantD ? kCols / kGroup / KAccColsPerOut : 1;
             using SfWord = cute::conditional_t<
-                kGroups == 4, uint32_t,
+                kGroups == KSfGroupsPerWord, uint32_t,
                 cute::conditional_t<kGroups == 2, uint16_t, uint8_t>>;
 
             const int wg = warp_idx / cutlass::NumWarpsPerWarpGroup;
@@ -859,7 +868,7 @@ class CollectiveEpilogue {
                             .data()) +
                     ((uint32_t)((warp_idx % cutlass::NumWarpsPerWarpGroup) *
                                 cutlass::NumThreadsPerWarp)
-                     << 16) +
+                     << KTmemLaneShift) +
                     wg * kCols;
                 const auto load_unit = [&](int u, uint32_t(&r)[kU]) {
                     copy_to_regs<UnitLoad>(acc + u * kU, r);
@@ -887,10 +896,10 @@ class CollectiveEpilogue {
                                         b)[i / 2]));
                         };
                         CUTLASS_PRAGMA_UNROLL
-                        for (int j = 0; j < kGluInterleave / 2; ++j) {
-                            vals[u * kGluInterleave / 2 + j] =
+                        for (int j = 0; j < KGluInterleave / 2; ++j) {
+                            vals[u * KGluInterleave / 2 + j] =
                                 __float22bfloat162_rn(situ_glu(
-                                    acc2(2 * j), acc2(kGluInterleave + 2 * j),
+                                    acc2(2 * j), acc2(KGluInterleave + 2 * j),
                                     situ.inv_beta, situ.gate_up_scale,
                                     situ.inv_linear_beta));
                         }
@@ -995,19 +1004,23 @@ class CollectiveEpilogue {
                     for (int g = 0; g < kGroups; ++g) {
                         const __nv_bfloat162* v = &vals[g * kGroup / 2];
                         const uint32_t m = exp8_pair(abs_max<kGroup / 2>(v));
-                        const uint32_t e =
-                            scale_of_exp8(::max(m & 0xffffu, m >> 16));
-                        sf_word |= (SfWord)(e << (8 * g));
-                        const uint32_t sc_bits = multiplier_bits(e) * 0x10001u;
+                        const uint32_t e = scale_of_exp8(
+                            ::max(m & KLowHalfMask, m >> KHalfBits));
+                        sf_word |= (SfWord)(e << (KBitsPerByte * g));
+                        const uint32_t sc_bits =
+                            multiplier_bits(e) * KReplicateHalf;
                         const __nv_bfloat162 sc =
                             reinterpret_cast<const __nv_bfloat162&>(sc_bits);
-                        uint32_t q[kGroup / 4];
+                        uint32_t q[kGroup / KFp8PerWord];
                         CUTLASS_PRAGMA_UNROLL
-                        for (int i = 0; i < kGroup / 4; ++i) {
+                        for (int i = 0; i < kGroup / KFp8PerWord; ++i) {
                             q[i] = e4m3x4(v[2 * i], v[2 * i + 1], sc);
                         }
-                        const uint4 lo = make_uint4(q[0], q[1], q[2], q[3]);
-                        const uint4 hi = make_uint4(q[4], q[5], q[6], q[7]);
+                        const uint4 lo =
+                            make_uint4(q[0], q[1], q[2], q[KQuadRegs - 1]);
+                        const uint4 hi =
+                            make_uint4(q[KQuadRegs], q[KQuadRegs + 1],
+                                       q[KQuadRegs + 2], q[2 * KQuadRegs - 1]);
                         if (box_row < 0) {
                             if (row_ok) {
                                 uint4* dst = reinterpret_cast<uint4*>(
