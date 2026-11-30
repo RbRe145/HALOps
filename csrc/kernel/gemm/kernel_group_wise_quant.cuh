@@ -54,22 +54,6 @@ __device__ __forceinline__ uint8_t quantize_to_fp4x2(float2 v) {
     return __nv_cvt_float2_to_fp4x2(v, __NV_E2M1, cudaRoundNearest);
 }
 
-// UE4M3 scale: for non-negative values the __nv_fp8_e4m3 bit pattern equals
-// UE4M3 (sign bit 0, bias 7).
-__device__ __forceinline__ uint8_t float32_to_ue4m3(float val) {
-    val = fmaxf(fminf(val, mxfp8::kE4m3Max), 0.0f);
-    __nv_fp8_e4m3 fp8_val(val);
-    uint8_t bits;
-    memcpy(&bits, &fp8_val, sizeof(uint8_t));
-    return bits;
-}
-
-__device__ __forceinline__ float ue4m3_to_float32(uint8_t bits) {
-    __nv_fp8_e4m3 fp8_val;
-    memcpy(&fp8_val, &bits, sizeof(uint8_t));
-    return static_cast<float>(fp8_val);
-}
-
 // One thread per quantization group. With USE_SWIZZLE, kb_dim % 4 == 0, so the
 // 4 groups of one SfAtom word sit in 4 adjacent lanes of one row and store
 // their scales as one 32-bit word.
@@ -134,11 +118,11 @@ __global__ void group_wise_quant_kernel(const T* __restrict__ input, int64_t ld,
             }
             float inv_scale;
             if constexpr (MODE == QuantMode::W4A4NVFP4) {
-                scale_byte = float32_to_ue4m3(amax / C::kFp4Max);
+                scale_byte = mxfp8::float32_to_ue4m3(amax / C::kFp4Max);
                 if (scale_byte == 0 && amax > 0.0f) {
                     scale_byte = 0x01;
                 }
-                inv_scale = 1.0f / ue4m3_to_float32(scale_byte);
+                inv_scale = 1.0f / mxfp8::ue4m3_to_float32(scale_byte);
             } else {
                 scale_byte = mxfp8::ue8m0_scale(amax / C::kFp4Max, inv_scale);
                 inv_scale *= 1.0f + FLT_EPSILON;

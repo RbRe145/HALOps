@@ -41,4 +41,6 @@ inline constexpr int kSw128AtomRowBytes = kSw128AtomBytes / kSw128AtomRows;
 
 inline constexpr int kBf16MantissaBits = 7;
 
+inline constexpr int kSfAtomM = 128;
+
 }  // namespace halops

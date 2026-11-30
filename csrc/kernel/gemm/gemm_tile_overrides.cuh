@@ -32,28 +32,28 @@ struct OverridePlan {
     static constexpr TileOverride kDenseFp8[] = {
         {[](const GemmShape& s) {
              return s.m == 1024 && s.n == 4096 && s.k >= 1024 && s.k <= 2048 &&
-                    WaveFill(kFp8_128x224, s) == 1.0;
+                    WaveFill(GemmTileSpecs::kFp8_128x224, s) == 1.0;
          },
-         kFp8_128x224},
+         GemmTileSpecs::kFp8_128x224},
         {[](const GemmShape& s) {
              return s.m == 8192 && s.n == 4096 && s.k == 1536 &&
-                    WaveFill(kFp8_256x224_pair_reg160, s) == 1.0;
+                    WaveFill(GemmTileSpecs::kFp8_256x224_pair_reg160, s) == 1.0;
          },
-         kFp8_256x224_pair_reg160},
+         GemmTileSpecs::kFp8_256x224_pair_reg160},
         {[](const GemmShape& s) {
              return s.m <= 16 && s.n >= 8192 && s.k >= 4096;
          },
-         kFp8_128x16x256_swap},
+         GemmTileSpecs::kFp8_128x16x256_swap},
     };
 
     static constexpr TileOverride kBatchFp8[] = {
         {[](const GemmShape& s) { return s.m_grid <= 16; },
-         kFp8_128x16x256_swap},
+         GemmTileSpecs::kFp8_128x16x256_swap},
     };
 
     static constexpr TileOverride kDenseFp4[] = {
         {[](const GemmShape& s) { return s.m == 128 && s.n >= 16384; },
-         kFp4_128x256},
+         GemmTileSpecs::kFp4_128x256},
         {[](const GemmShape& s) {
              if (s.m < 4096 || s.n > 4096) {
                  return false;
@@ -62,35 +62,35 @@ struct OverridePlan {
              const int grid_tiles = CeilDiv(s.m_grid, 256) * CeilDiv(s.n, 128);
              return units > 0 && CeilDiv(grid_tiles, units) <= 8;
          },
-         kFp4_256x128_pair},
+         GemmTileSpecs::kFp4_256x128_pair},
         {[](const GemmShape& s) { return s.m <= 16; },
-         kFp4_128x16x256_swap_reg160},
+         GemmTileSpecs::kFp4_128x16x256_swap_reg160},
         {[](const GemmShape& s) { return s.m > 16 && s.m <= 32; },
-         kFp4_128x32x256_swap},
+         GemmTileSpecs::kFp4_128x32x256_swap},
         {[](const GemmShape& s) { return s.m > 32 && s.m <= 64; },
-         kFp4_128x64x512_swap_reg160},
+         GemmTileSpecs::kFp4_128x64x512_swap_reg160},
         {[](const GemmShape& s) {
              return s.m > 64 && s.m <= 128 && s.m % 64 != 0;
          },
-         kFp4_128x128x256_swap},
+         GemmTileSpecs::kFp4_128x128x256_swap},
         {[](const GemmShape& s) {
              return s.m > 64 && s.m <= 128 && s.n >= 8192;
          },
-         kFp4_128x64x512_swap_reg160},
+         GemmTileSpecs::kFp4_128x64x512_swap_reg160},
         {[](const GemmShape& s) { return s.m > 64 && s.m <= 128; },
-         kFp4_128x64x512_swap},
+         GemmTileSpecs::kFp4_128x64x512_swap},
         {[](const GemmShape& s) {
              return s.m > 128 && s.m <= 2048 && s.n >= 1536 && s.n <= 4096;
          },
-         kFp4_256x128_pair},
+         GemmTileSpecs::kFp4_256x128_pair},
         {[](const GemmShape& s) {
              return s.m > 128 && s.m <= 2048 && s.n <= 8192;
          },
-         kFp4_128x256_reg160},
+         GemmTileSpecs::kFp4_128x256_reg160},
         {[](const GemmShape& s) { return s.m > 128 && s.m <= 2048; },
-         kFp4_256x256_pair_reg160},
+         GemmTileSpecs::kFp4_256x256_pair_reg160},
         {[](const GemmShape& s) { return s.m > 2048; },
-         kFp4_256x256_pair_reg160},
+         GemmTileSpecs::kFp4_256x256_pair_reg160},
     };
 };
 

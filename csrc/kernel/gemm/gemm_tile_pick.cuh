@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <numeric>
 
+#include "common/sm100_arch.cuh"
 #include "kernel/gemm/gemm_shape.cuh"
 #include "kernel/gemm/gemm_tile.cuh"
 #include "kernel/gemm/gemm_tile_overrides.cuh"
@@ -106,7 +107,8 @@ inline int PickByCostModel(const TileSpec* tiles, int count, MmaKind kind,
                        (t.swap_ab && t.pair() ? CostPlan::kSwapPair : 1.0);
         if (IsQuantOp(s.op)) {
             total += CostPlan::kQuantTail * area * c.k;
-            if (t.swap_ab && t.pair() && t.act_m() % kSfbRowShiftAlign != 0) {
+            if (t.swap_ab && t.pair() &&
+                t.act_m() % GemmEpiTuning::kSfbRowShiftAlign != 0) {
                 total *= CostPlan::kQuantRowShift;
             }
         }

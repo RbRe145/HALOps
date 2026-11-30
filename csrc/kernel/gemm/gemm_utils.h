@@ -22,6 +22,7 @@
 #include <torch/extension.h>
 
 #include "common/cuda_utils.h"
+#include "common/sm100_arch.cuh"
 
 namespace halops {
 
@@ -52,8 +53,6 @@ inline void EncodeTmaDesc(
     TORCH_CHECK(r == CUDA_SUCCESS, "cuTensorMapEncodeTiled(", what,
                 ") failed: ", r);
 }
-
-inline constexpr int kSfAtomM = 128;
 
 constexpr int AlignSfM(int m) {
     return (m + kSfAtomM - 1) / kSfAtomM * kSfAtomM;

@@ -15,6 +15,7 @@
 #include <optional>
 #include <string>
 
+#include "common/sm100_arch.cuh"
 #include "kernel/gemm/gemm_dispatch.cuh"
 #include "kernel/gemm/gemm_utils.h"
 

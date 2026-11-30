@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include "common/mx_quant.cuh"
 #include "kernel/gemm/fused_swiglu_quant_config.cuh"
 #include "kernel/gemm/fused_swiglu_quant_utils.cuh"
 
@@ -167,9 +168,9 @@ __global__ void FusedSwigluQuantKernel(
                 amax = fmaxf(amax, C::kEpsilon);
 
                 float scale = amax / C::kFp4Max;
-                uint8_t scale_byte = float32_to_ue4m3(scale);
+                uint8_t scale_byte = mxfp8::float32_to_ue4m3(scale);
                 if (scale_byte == 0 && amax > 0.f) scale_byte = 0x01;
-                float scale_decoded = ue4m3_to_float32(scale_byte);
+                float scale_decoded = mxfp8::ue4m3_to_float32(scale_byte);
                 float inv_scale = 1.f / scale_decoded;
 
                 uint8_t fp4_codes[C::kGroupElems];

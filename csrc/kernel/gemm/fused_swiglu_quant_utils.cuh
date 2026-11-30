@@ -43,21 +43,6 @@ __device__ __forceinline__ void Store(const AlignedVector<T, Size>& vec,
     *reinterpret_cast<AlignedVector<T, Size>*>(addr) = vec;
 }
 
-/// Encodes val as the bits of a non-negative E4M3 value, clamped to its range.
-__device__ __forceinline__ uint8_t float32_to_ue4m3(float val) {
-    val = fmaxf(fminf(val, mxfp8::kE4m3Max), 0.0f);
-    __nv_fp8_e4m3 fp8_val(val);
-    uint8_t bits;
-    memcpy(&bits, &fp8_val, sizeof(uint8_t));
-    return bits;
-}
-
-__device__ __forceinline__ float ue4m3_to_float32(uint8_t bits) {
-    __nv_fp8_e4m3 fp8_val;
-    memcpy(&fp8_val, &bits, sizeof(uint8_t));
-    return static_cast<float>(fp8_val);
-}
-
 __host__ __device__ __forceinline__ int64_t ceil_div_i64(int64_t x, int64_t y) {
     return (x + y - 1) / y;
 }
