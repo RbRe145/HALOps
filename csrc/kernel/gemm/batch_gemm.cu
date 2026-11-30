@@ -51,13 +51,9 @@ void BatchGemm(const torch::Tensor& input, const torch::Tensor& weight,
         !output_sf.has_value() || n % (mxfp8::kGroup * mxfp8::kAtomCols) == 0,
         "quantized output needs N % 128 == 0, got ", n);
 
-    // sfa/sfb: [B*M, sf_k] or [B, M, sf_k] -- same underlying memory.
-
     const cudaStream_t stream = GetCurrentCUDAStream(input);
     const int sm = sm_count > 0 ? sm_count : GetSmCount();
 
-    // expert_ids stays null: the scheduler derives experts from
-    // max_m_per_expert arithmetic.
     GemmParams params;
     params.ptr_d = output.data_ptr();
     params.m = batches * m;
@@ -131,7 +127,7 @@ void BatchGemm(const torch::Tensor& input, const torch::Tensor& weight,
                             static_cast<int>(epilogue), " for ", mode);
         }
     } else {
-        const int k = weight.size(2) * 2;  // 2 FP4 per packed byte
+        const int k = weight.size(2) * 2;
         TORCH_CHECK(input.size(2) == weight.size(2),
                     "packed input K/2 must match packed weight K/2, got ",
                     input.size(2), ", weight K/2=", weight.size(2));

@@ -38,11 +38,6 @@ from tests.utils.gemm_utils import (
 )
 
 
-# =====================================================================
-# Scale padding: pad every 224 rows to 256 rows (only pad scale, not weight)
-# =====================================================================
-
-
 def pad_sfb_scale_224_to_256(sfb_logical, n_orig):
     """
     Pad sfb scale along N dimension from every 224 rows to 256 rows.
@@ -65,24 +60,16 @@ def pad_sfb_scale_224_to_256(sfb_logical, n_orig):
     num_groups = n_orig // 224
     n_padded = num_groups * 256
 
-    # Reshape N dimension into (num_groups, 224)
     leading_shape = orig_shape[:-2]
     sf_grouped = sf_np.reshape(*leading_shape, num_groups, 224, kb_dim)
 
-    # Pad each group from 224 to 256: append 32 zero rows after the 224 dimension
     pad_width = [(0, 0)] * len(leading_shape) + [(0, 0), (0, 32), (0, 0)]
     sf_padded = np.pad(sf_grouped, pad_width, mode="constant", constant_values=0)
 
-    # Reshape back to (..., N_padded, kb_dim)
     new_shape = list(leading_shape) + [n_padded, kb_dim]
     sf_padded = sf_padded.reshape(new_shape)
 
     return torch.tensor(sf_padded, dtype=torch.uint8), n_padded
-
-
-# =====================================================================
-# Reference implementation
-# =====================================================================
 
 
 def ref_group_masked_gemm(
@@ -107,9 +94,8 @@ def ref_group_masked_gemm(
     """
     N = w.shape[1]
 
-    # Dequantize sfa/sfb: UE8M0 -> float32 scale
-    sfa_scale = ue8m0_to_float32(sfa)  # (M_total, k_blocks)
-    sfb_scale = ue8m0_to_float32(sfb)  # (num_experts, N, k_blocks)
+    sfa_scale = ue8m0_to_float32(sfa)
+    sfb_scale = ue8m0_to_float32(sfb)
 
     ref_out = torch.zeros([x.shape[0], N], dtype=torch.bfloat16, device=x.device)
 
@@ -119,23 +105,16 @@ def ref_group_masked_gemm(
             continue
         start = expert_id * max_m_per_expert
 
-        # Get current expert x slice and dequantize
-        # x_slice: (m, K) fp8 -> float32
         x_slice = x[start : start + m, :].to(torch.float32)
-        # sfa_slice: (m, k_blocks) -> expand to (m, K)
-        sfa_slice = sfa_scale[start : start + m, :]  # (m, k_blocks)
-        sfa_expanded = torch.repeat_interleave(sfa_slice, block_size, dim=1)  # (m, K)
-        x_deq = x_slice * sfa_expanded  # (m, K)
+        sfa_slice = sfa_scale[start : start + m, :]
+        sfa_expanded = torch.repeat_interleave(sfa_slice, block_size, dim=1)
+        x_deq = x_slice * sfa_expanded
 
-        # Get current expert w slice and dequantize
-        # w_slice: (N, K) fp8 -> float32
-        w_slice = w[expert_id].to(torch.float32)  # (N, K)
-        # sfb_slice: (N, k_blocks) -> expand to (N, K)
-        sfb_slice = sfb_scale[expert_id]  # (N, k_blocks)
-        sfb_expanded = torch.repeat_interleave(sfb_slice, block_size, dim=1)  # (N, K)
-        w_deq = w_slice * sfb_expanded  # (N, K)
+        w_slice = w[expert_id].to(torch.float32)
+        sfb_slice = sfb_scale[expert_id]
+        sfb_expanded = torch.repeat_interleave(sfb_slice, block_size, dim=1)
+        w_deq = w_slice * sfb_expanded
 
-        # matmul: (m, K) @ (K, N) -> (m, N)
         result = torch.matmul(x_deq, w_deq.T).to(torch.bfloat16)
         if bias is not None:
             result = result + bias[expert_id].unsqueeze(0)
@@ -171,8 +150,8 @@ def ref_group_masked_gemm_w4a4(
             continue
         start = expert_id * max_m_per_expert
 
-        x_slice = x_fp4_float[start : start + m, :]  # (m, K)
-        w_slice = w_fp4_float[expert_id]  # (N, K)
+        x_slice = x_fp4_float[start : start + m, :]
+        w_slice = w_fp4_float[expert_id]
 
         result = torch.matmul(x_slice, w_slice.T).to(torch.bfloat16)
         if alpha is not None:
@@ -180,11 +159,6 @@ def ref_group_masked_gemm_w4a4(
         ref_out[start : start + m, :] = result
 
     return ref_out
-
-
-# =====================================================================
-# Kernel invocation and input construction
-# =====================================================================
 
 
 def group_masked_gemm_wrapper(
@@ -234,13 +208,11 @@ def make_w8a8_mxfp8_inputs(
 
     sfa = reorder_sf_to_cutlass(sfa_logical, x.shape[0], x.shape[1] // 32)
     if pad_n_224_to_256:
-        # Only pad sfb scale, weight matrix is not padded
         sfb_padded, n_padded = pad_sfb_scale_224_to_256(sfb_logical, n)
         sfb = reorder_sf_to_cutlass(sfb_padded, n_padded, w.shape[2] // 32)
     else:
         sfb = reorder_sf_to_cutlass(sfb_logical, w.shape[1], w.shape[2] // 32)
 
-    # bias: (num_experts, n), dtype=bfloat16
     bias = torch.rand([num_experts, n], dtype=torch.bfloat16) if add_bias else None
 
     if masked_m is not None:
@@ -285,7 +257,6 @@ def make_nvfp4_inputs(
     x_origin = torch.randn([M_total, k], dtype=torch.bfloat16)
     w_origin = torch.randn([num_experts, n, k], dtype=torch.bfloat16)
 
-    # FP4 quantization: block_size=16, scale uses UE4M3 encoding
     x_packed, sfa_logical, x_fp4_float = per_token_cast_to_nvfp4(
         x_origin, NVFP4_BLOCK_SIZE
     )
@@ -293,17 +264,14 @@ def make_nvfp4_inputs(
         w_origin, NVFP4_BLOCK_SIZE
     )
 
-    # SF permute: CUTLASS SfAtom interleaved layout
     kb_dim = k // NVFP4_BLOCK_SIZE
     sfa = reorder_sf_to_cutlass(sfa_logical, M_total, kb_dim)
     if pad_n_224_to_256:
-        # Only pad sfb scale, weight matrix is not padded
         sfb_padded, n_padded = pad_sfb_scale_224_to_256(sfb_logical, n)
         sfb = reorder_sf_to_cutlass(sfb_padded, n_padded, kb_dim)
     else:
         sfb = reorder_sf_to_cutlass(sfb_logical, n, kb_dim)
 
-    # alpha: (num_experts,), dtype=float32 — W4A4 requires alpha
     if alpha is None:
         alpha = [1.0] * num_experts
     alpha_tensor = torch.tensor(alpha, dtype=torch.float32)
@@ -389,10 +357,6 @@ def assert_close_per_expert(output, ref_out, masked_m, max_m_per_expert, tol):
         )
 
 
-# =====================================================================
-# Accuracy tests
-# =====================================================================
-
 FULL_N, FULL_K = 7168, 3584
 
 
@@ -417,7 +381,6 @@ def test_group_masked_w8a8_mxfp8(max_m_per_expert, num_experts, n, k, full_x, ma
     inp = make_w8a8_mxfp8_inputs(
         max_m_per_expert, num_experts, n, k, full_x=full_x, masked_m=masked_m
     )
-    # ref uses logical layout scale, kernel uses CUTLASS reordered scale
     ref_out = ref_group_masked_gemm(
         inp.x,
         inp.w,
@@ -470,7 +433,6 @@ def test_group_masked_nvfp4(
 ):
     alpha = None
     if random_alpha:
-        # Per-expert alpha scaling from a local seeded generator.
         alpha = (
             np.random.RandomState(2026)
             .uniform(0.5, 2.0, size=num_experts)
@@ -486,7 +448,6 @@ def test_group_masked_nvfp4(
         masked_m=masked_m,
         alpha=alpha,
     )
-    # Reference: use dequantized float32 values for matmul
     ref_out = ref_group_masked_gemm_w4a4(
         inp.x_fp4_float,
         inp.w_fp4_float,
@@ -509,11 +470,6 @@ def test_group_masked_nvfp4(
     assert_close_per_expert(
         output, ref_out, inp.masked_m, inp.max_m_per_expert, W4A4_TOL
     )
-
-
-# =====================================================================
-# MXFP4 accuracy tests
-# =====================================================================
 
 
 @pytest.mark.parametrize(
@@ -574,14 +530,11 @@ def make_w4a8_mxfp4_inputs(
     x_origin = torch.randn([M_total, k], dtype=torch.bfloat16)
     w_origin = torch.randn([num_experts, n, k], dtype=torch.bfloat16)
 
-    # A: unpacked fp8 e4m3 with a group-32 UE8M0 scale (same recipe as w8a8).
     x, sfa_logical = per_token_cast_to_fp8(x_origin, 32)
-    # B: packed fp4 e2m1 with a group-32 UE8M0 scale (same recipe as w4a4-mxfp4).
     w_packed, sfb_logical, w_fp4_float = per_block_cast_to_mxfp4(
         w_origin, MXFP4_BLOCK_SIZE
     )
 
-    # Dequantize A to float so the shared w4a4 matmul reference can consume it.
     sfa_expanded = torch.repeat_interleave(ue8m0_to_float32(sfa_logical), 32, dim=1)
     x_deq_float = x.to(torch.float32) * sfa_expanded
 
@@ -676,11 +629,6 @@ def test_group_masked_w4a8_mxfp4(max_m_per_expert, num_experts, n, k, full_x, ma
     )
 
 
-# =====================================================================
-# Unsupported-input checks
-# =====================================================================
-
-
 def run_mxfp4_alpha():
     num_experts, max_m, n, k = 2, 128, 256, 512
     x = torch.empty([num_experts * max_m, k // 2], dtype=torch.uint8)
@@ -699,7 +647,6 @@ def run_mxfp4_bad_sf_k():
     num_experts, max_m, n, k = 2, 128, 256, 512
     x = torch.empty([num_experts * max_m, k // 2], dtype=torch.uint8)
     w = torch.empty([num_experts, n, k // 2], dtype=torch.uint8)
-    # NVFP4-shaped scales (K // 16) must be rejected for MXFP4.
     sfa = torch.empty([num_experts * max_m, k // 16], dtype=torch.uint8)
     sfb = torch.empty([num_experts, n, k // 16], dtype=torch.uint8)
     masked_m = torch.full([num_experts], max_m, dtype=torch.int32)
@@ -755,7 +702,6 @@ def run_w4a8_mxfp4(max_m=128, bias=False, alpha=False):
             {"bias": True}, "W4A8 mode does not support bias yet", id="w4a8_bias"
         ),
         pytest.param({"alpha": True}, "W4A8 mode does not take alpha", id="w4a8_alpha"),
-        # max_m_per_expert must be 64 or a multiple of 128.
         pytest.param(
             {"max_m": 192},
             "No masked w4a8-mxfp4 tile for M=192",
