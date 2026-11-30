@@ -58,6 +58,12 @@ CUTE_DEVICE float2 tanh_approx(float2 x) {
     return make_float2(tanh_approx(x.x), tanh_approx(x.y));
 }
 
+CUTE_DEVICE float mul_rn_f32(float a, float b) {
+    float d;
+    asm("mul.rn.f32 %0, %1, %2;" : "=f"(d) : "f"(a), "f"(b));
+    return d;
+}
+
 CUTE_DEVICE float rcp_approx(float x) {
     float r;
     asm("rcp.approx.ftz.f32 %0, %1;" : "=f"(r) : "f"(x));
